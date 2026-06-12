@@ -57,7 +57,7 @@ function CrearProducto() {
 
     try {
       const token = localStorage.getItem('token');
-      const respuesta = await fetch('${API_URL}/api/v1/inventario/productos', {
+      const respuesta = await fetch(`${API_URL}/api/v1/inventario/productos`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`,

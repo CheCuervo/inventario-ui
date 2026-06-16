@@ -11,6 +11,10 @@ function ListaMercado() {
   const [cantidadInput, setCantidadInput] = useState('')
   const [guardandoManual, setGuardandoManual] = useState(false)
 
+  // Estados para el buscador dinámico
+  const [busqueda, setBusqueda] = useState('')
+  const [mostrarBuscador, setMostrarBuscador] = useState(false)
+
   const obtenerListaActiva = async () => {
     try {
       const token = localStorage.getItem('token')
@@ -20,7 +24,7 @@ function ListaMercado() {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
         },
-        cache: 'no-store' // Evita que el navegador use caché vieja
+        cache: 'no-store'
       })
       
       if (!respuesta.ok) {
@@ -43,15 +47,22 @@ function ListaMercado() {
                     nombre: item.nombre || item.productoNombre,
                     cantidad: item.cantidadSugerida || item.cantidad,
                     unidad: item.unidadMedida || 'UND',
-                    categoria: categoria.categoriaNombre,
-                    comprado: item.comprado ?? item.comprado_en_super ?? item.compradoEnSuper ?? false
+                    categoria: categoria.categoriaNombre || '',
+                    comprado: item.comprado ?? item.comprado_en_super ?? item.compradoEnSuper ?? false,
+                    ordenSupermercado: item.ordenSupermercado
                   })
                 })
               }
             })
           }
           if (productosDelSuper.length > 0) {
-            productosDelSuper.sort((a, b) => a.comprado - b.comprado)
+            productosDelSuper.sort((a, b) => {
+              if (a.comprado !== b.comprado) {
+                return a.comprado - b.comprado;
+              }
+              return (a.ordenSupermercado || 0) - (b.ordenSupermercado || 0);
+            });
+
             datosAgrupados.push({
               nombreSupermercado: sup.supermercadoNombre,
               items: productosDelSuper
@@ -69,6 +80,30 @@ function ListaMercado() {
 
   useEffect(() => {
     obtenerListaActiva()
+
+    // 🔥 CONFIGURACIÓN ABSOLUTA: Forzamos el puerto 8080 si estamos en desarrollo local
+    let wsUrl;
+    if (API_URL) {
+      wsUrl = API_URL.replace(/^http/, 'ws') + '/ws/updates';
+    } else if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+      wsUrl = 'ws://localhost:8080/ws/updates'; // Apuesta segura al backend local
+    } else {
+      const protocolo = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl = `${protocolo}//${window.location.host}/ws/updates`;
+    }
+
+    console.log("Conectando WebSocket de Mercado en:", wsUrl);
+    const socket = new WebSocket(wsUrl)
+
+    socket.onmessage = (event) => {
+      if (event.data === 'refresh-lista') {
+        obtenerListaActiva()
+      }
+    }
+
+    return () => {
+      socket.close()
+    }
   }, [])
 
   const abrirModalAgregar = async () => {
@@ -83,10 +118,7 @@ function ListaMercado() {
       })
       if (respuesta.ok) {
         const data = await respuesta.json()
-        
-        // 👇 NUEVO: Ordenamos el arreglo alfabéticamente por el nombre del producto
-        const productosOrdenados = data.sort((a, b) => a.nombre.localeCompare(b.nombre))
-        
+        const productosOrdenados = data.sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''))
         setProductosDisponibles(productosOrdenados)
         setModalAgregarAbierto(true)
       }
@@ -129,7 +161,12 @@ function ListaMercado() {
         const itemsModificados = sup.items.map(item => 
           item.id === id ? { ...item, comprado: nuevoEstado } : item
         )
-        itemsModificados.sort((a, b) => a.comprado - b.comprado)
+        itemsModificados.sort((a, b) => {
+          if (a.comprado !== b.comprado) {
+            return a.comprado - b.comprado;
+          }
+          return (a.ordenSupermercado || 0) - (b.ordenSupermercado || 0);
+        })
         return { ...sup, items: itemsModificados }
       })
     )
@@ -159,11 +196,9 @@ function ListaMercado() {
         let itemsModificados = sup.items.map(item => 
           item.id === id ? { ...item, cantidad: nuevaCantidad } : item
         );
-        
         if (nuevaCantidad <= 0) {
           itemsModificados = itemsModificados.filter(item => item.id !== id);
         }
-        
         return { ...sup, items: itemsModificados };
       }).filter(sup => sup.items.length > 0) 
     );
@@ -220,10 +255,19 @@ function ListaMercado() {
     )
   }
 
+  // 🔥 BLINDADO: Filtrado seguro con salvavidas ante posibles nulos
+  const supermercadosFiltrados = supermercados.map(sup => {
+    const itemsFiltrados = sup.items.filter(item => 
+      (item.nombre || '').toLowerCase().includes(busqueda.toLowerCase()) ||
+      (item.categoria || '').toLowerCase().includes(busqueda.toLowerCase())
+    );
+    return { ...sup, items: itemsFiltrados };
+  }).filter(sup => sup.items.length > 0);
+
   return (
     <div className="w-full max-w-2xl mx-auto px-2 sm:px-4 py-6">
       
-      {/* NUEVO ENCABEZADO COMPACTO */}
+      {/* ENCABEZADO PRINCIPAL DE LA LISTA */}
       <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 mb-5 flex flex-col gap-3 relative z-10">
         <div className="flex justify-between items-center">
           <div>
@@ -235,16 +279,53 @@ function ListaMercado() {
             </p>
           </div>
           
-          <button
-            onClick={abrirModalAgregar}
-            className="w-10 h-10 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl shadow-md transition-all flex items-center justify-center shrink-0"
-            aria-label="Agregar Producto"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 stroke-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-            </svg>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={abrirModalAgregar}
+              className="w-10 h-10 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl shadow-md transition-all flex items-center justify-center shrink-0 cursor-pointer"
+              aria-label="Agregar Producto"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 stroke-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+              </svg>
+            </button>
+
+            <button
+              onClick={() => {
+                setMostrarBuscador(!mostrarBuscador);
+                if (mostrarBuscador) setBusqueda('');
+              }}
+              className={`w-10 h-10 flex items-center justify-center rounded-xl border font-bold transition-all active:scale-95 cursor-pointer ${
+                mostrarBuscador 
+                  ? 'bg-blue-50 border-blue-200 text-blue-600 shadow-inner' 
+                  : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+              }`}
+              title="Buscar en la lista"
+            >
+              🔍
+            </button>
+          </div>
         </div>
+
+        {/* Campo de texto desplegable */}
+        {mostrarBuscador && (
+          <div className="relative flex items-center animate-slide-up mt-1">
+            <input
+              type="text"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              autoFocus
+              placeholder="Buscar producto por nombre o categoría..."
+              className="w-full px-4 py-2.5 bg-slate-50 border-2 border-slate-200 focus:border-blue-500 rounded-xl text-sm font-semibold text-slate-700 outline-none transition-all pr-10"
+            />
+            <button 
+              onClick={() => { setBusqueda(''); setMostrarBuscador(false); }}
+              className="absolute right-3.5 text-slate-400 hover:text-slate-600 text-xs font-black p-1 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {supermercados.length > 0 && (
           <div className="flex gap-2 pt-3 border-t border-slate-100">
@@ -271,8 +352,12 @@ function ListaMercado() {
           <span className="text-4xl block mb-2">🤷‍♂️</span>
           <p className="text-lg font-bold text-slate-700">No hay compras programadas</p>
         </div>
+      ) : supermercadosFiltrados.length === 0 ? (
+        <div className="bg-white rounded-2xl p-10 text-center text-slate-500 border border-slate-100 shadow-sm">
+          🤷‍♂️ No se encontraron artículos que coincidan con la búsqueda.
+        </div>
       ) : (
-        supermercados.map((sup) => {
+        supermercadosFiltrados.map((sup) => {
           const compradosEnEsteSuper = sup.items.filter(i => i.comprado).length
           const estaOculto = colapsados[sup.nombreSupermercado] || false
 
@@ -324,7 +409,6 @@ function ListaMercado() {
                           </div>
                         </div>
 
-                        {/* NUEVO CONTROL DE CANTIDAD CON BOTONES - Y + */}
                         <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                           <button
                             onClick={() => cambiarCantidad(producto.id, producto.cantidad - 1)}

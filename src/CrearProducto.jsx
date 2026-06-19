@@ -100,6 +100,18 @@ function CrearProducto() {
       
     const metodo = esEdicion ? 'PUT' : 'POST';
 
+    // 🔥 AJUSTE: Construimos un payload limpio, excluyendo el 'id' (ya va en la URL) 
+    // y asegurando que los valores numéricos se envíen como Numbers y no como Strings
+    const payload = {
+      nombre: formData.nombre,
+      stockIdeal: Number(formData.stockIdeal),
+      stockMinimoSugerido: Number(formData.stockMinimoSugerido),
+      unidadMedida: formData.unidadMedida,
+      categoriaId: Number(formData.categoriaId),
+      supermercadoId: Number(formData.supermercadoId),
+      obligatorio: formData.obligatorio
+    };
+
     try {
       const token = localStorage.getItem('token');
       const respuesta = await fetch(url, {
@@ -108,17 +120,25 @@ function CrearProducto() {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(formData)
+        body: JSON.stringify(payload)
       });
 
-      if (!respuesta.ok) throw new Error(`Error al ${esEdicion ? 'actualizar' : 'crear'} el producto`);
+      if (!respuesta.ok) {
+        let errorMsg = `Error al ${esEdicion ? 'actualizar' : 'crear'} el producto`;
+        try {
+          const errData = await respuesta.json();
+          if (errData.message) errorMsg = errData.message;
+        } catch (e) { /* Si no es JSON, mantenemos el mensaje por defecto */ }
+        throw new Error(errorMsg);
+      }
 
       setMensaje({ 
         tipo: 'exito', 
         texto: esEdicion ? '¡Producto actualizado exitosamente!' : '¡Producto creado exitosamente!' 
       });
       
-      await cargarTodo();
+      await cargarTodo(); // Recarga la lista de productos
+      
       setTimeout(() => {
         setModo('lista');
         setMensaje({ tipo: '', texto: '' });
